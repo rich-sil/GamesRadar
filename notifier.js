@@ -3,7 +3,7 @@ const path = require('path');
 
 const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN;
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
-const HISTORY_FILE = path.join(__dirname, 'historial_juegos.json');
+const HISTORY_FILE = path.join(__dirname, 'historyGames.json');
 
 const ALLOWED_TYPES = ['game', 'loot'];
 
