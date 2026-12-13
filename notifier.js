@@ -14,7 +14,7 @@ const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
 const HISTORY_FILE = path.join(__dirname, 'historyGames.json');
 
 const MAX_HISTORY_SIZE = 2000;
-const TELEGRAM_LIMIT = 4000;
+const TELEGRAM_VISIBLE_LIMIT = 4000;
 const TIMEZONE = process.env.BOT_TIMEZONE || 'Europe/Madrid';
 const SILENT_WHEN_NO_GAMES = true;
 
@@ -25,15 +25,15 @@ const ALLOWED_TYPES = ['game', 'dlc', 'loot'];
 const IGNORED_KEYWORDS = []; // ej: ['world of tanks', 'roblox']
 
 const PC_STORES = [
-  { key: 'epic', label: '🟣 EPIC GAMES STORE', patterns: ['epic'] },
-  { key: 'steam', label: '🔵 STEAM', patterns: ['steam'] },
-  { key: 'gog', label: '🟠 GOG', patterns: ['gog'] },
-  { key: 'itch', label: '🔴 ITCH.IO', patterns: ['itch'] },
-  { key: 'ubisoft', label: '🔷 UBISOFT CONNECT', patterns: ['ubisoft', 'uplay'] },
-  { key: 'ea', label: '🔶 EA APP', patterns: ['ea app', 'origin'] },
-  { key: 'battlenet', label: '❄️ BATTLE.NET', patterns: ['battle.net', 'battlenet'] },
-  { key: 'xbox', label: '🟢 MICROSOFT / XBOX PC', patterns: ['microsoft', 'xbox'] },
-  { key: 'prime', label: '👑 PRIME GAMING', patterns: ['prime', 'amazon'] },
+  { key: 'epic', short: 'Epic', label: '🟣 EPIC GAMES STORE', patterns: ['epic'] },
+  { key: 'steam', short: 'Steam', label: '🔵 STEAM', patterns: ['steam'] },
+  { key: 'gog', short: 'GOG', label: '🟠 GOG', patterns: ['gog'] },
+  { key: 'itch', short: 'itch.io', label: '🔴 ITCH.IO', patterns: ['itch'] },
+  { key: 'ubisoft', short: 'Ubisoft', label: '🔷 UBISOFT CONNECT', patterns: ['ubisoft', 'uplay'] },
+  { key: 'ea', short: 'EA App', label: '🔶 EA APP', patterns: ['ea app', 'origin'] },
+  { key: 'battlenet', short: 'Battle.net', label: '❄️ BATTLE.NET', patterns: ['battle.net', 'battlenet'] },
+  { key: 'xbox', short: 'Xbox PC', label: '🟢 MICROSOFT / XBOX PC', patterns: ['microsoft', 'xbox'] },
+  { key: 'prime', short: 'Prime', label: '👑 PRIME GAMING', patterns: ['prime', 'amazon'] },
 ];
 
 async function fetchWithRetry(url, options = {}, retries = 2) {
@@ -77,7 +77,7 @@ function saveHistory(seenSet) {
   fs.renameSync(tmpFile, HISTORY_FILE);
 }
 
-function detectStoreAndExtras(platformsRaw) {
+function detectStore(platformsRaw) {
   const parts = String(platformsRaw || '')
     .split(',')
     .map(p => p.trim())
@@ -89,7 +89,8 @@ function detectStoreAndExtras(platformsRaw) {
   if (!matchedStore) {
     return {
       storeKey: 'other',
-      extraPlatforms: parts.length > 0 ? parts.join(', ') : 'DRM-Free / PC',
+      shortLabel: parts.length > 0 ? parts.join(', ') : 'DRM-Free',
+      extraPlatforms: parts.length > 0 ? parts.join(', ') : 'DRM-Free',
     };
   }
 
@@ -99,18 +100,21 @@ function detectStoreAndExtras(platformsRaw) {
 
   return {
     storeKey: matchedStore.key,
+    shortLabel: extras.length > 0 ? `${matchedStore.short}, ${extras.join(', ')}` : matchedStore.short,
     extraPlatforms: extras.join(', '),
   };
 }
 
-function formatItemLine(item, isFullGame, extraPlatforms) {
-  const icon = isFullGame ? '🎮' : '🎁';
+function formatGameLine(item, storeKey, extraPlatforms) {
   const titleSafe = escapeHtml(item.title);
   const urlSafe = escapeHtml(item.open_giveaway_url);
 
   const meta = [];
-  if (!isFullGame) meta.push('DLC/Skin');
-  if (extraPlatforms) meta.push(`También en: ${escapeHtml(extraPlatforms)}`);
+  if (storeKey === 'other' && extraPlatforms) {
+    meta.push(escapeHtml(extraPlatforms));
+  } else if (extraPlatforms) {
+    meta.push(`También en: ${escapeHtml(extraPlatforms)}`);
+  }
   if (item.worth && item.worth !== 'N/A') {
     meta.push(`Valor: ${escapeHtml(item.worth)}`);
   }
@@ -119,77 +123,87 @@ function formatItemLine(item, isFullGame, extraPlatforms) {
   }
 
   const metaText = meta.length > 0 ? ` <i>(${meta.join(' | ')})</i>` : '';
-  return `• ${icon} <a href="${urlSafe}">${titleSafe}</a>${metaText}`;
+  return `• 🎮 <a href="${urlSafe}">${titleSafe}</a>${metaText}`;
+}
+
+function formatAddonLine(item, shortLabel) {
+  const titleSafe = escapeHtml(item.title);
+  const urlSafe = escapeHtml(item.open_giveaway_url);
+
+  const meta = [escapeHtml(shortLabel)];
+  if (item.worth && item.worth !== 'N/A') {
+    meta.push(escapeHtml(item.worth));
+  }
+  if (item.end_date && item.end_date !== 'N/A') {
+    meta.push(`Exp: ${escapeHtml(item.end_date.split(' ')[0])}`);
+  }
+
+  return `• <a href="${urlSafe}">${titleSafe}</a> <i>(${meta.join(' · ')})</i>`;
+}
+
+// Telegram cuenta el límite de 4096 caracteres sobre el texto visible (sin etiquetas HTML)
+function visibleLength(html) {
+  return html
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;|&lt;|&gt;|&quot;/g, 'x')
+    .length;
 }
 
 function buildChunks(blocks) {
   const chunks = [];
-  let current = { text: '', ids: [] };
+  let currentText = '';
+  let currentIds = [];
 
-  const flushCurrent = () => {
-    if (current.text.trim()) {
-      chunks.push({ text: current.text.trim(), ids: current.ids });
+  const flush = () => {
+    if (currentText.trim()) {
+      chunks.push({ text: currentText.trim(), ids: currentIds });
     }
-    current = { text: '', ids: [] };
+    currentText = '';
+    currentIds = [];
   };
 
   for (const block of blocks) {
     if (block.items.length === 0) {
-      const candidate = current.text ? `${current.text}\n\n${block.header}` : block.header;
-      if (candidate.length > TELEGRAM_LIMIT) {
-        flushCurrent();
-        current = { text: block.header, ids: [] };
+      const candidate = currentText ? `${currentText}\n\n${block.header}` : block.header;
+      if (visibleLength(candidate) > TELEGRAM_VISIBLE_LIMIT && currentIds.length > 0) {
+        flush();
+        currentText = block.header;
       } else {
-        current.text = candidate;
+        currentText = candidate;
       }
       continue;
     }
 
-    const lines = block.items.map(i => i.text);
-    const ids = block.items.map(i => i.id);
-    const fullSection = `${block.header}\n${lines.join('\n')}`;
-
-    if (fullSection.length <= TELEGRAM_LIMIT) {
-      const candidate = current.text ? `${current.text}\n\n${fullSection}` : fullSection;
-      if (candidate.length <= TELEGRAM_LIMIT) {
-        current.text = candidate;
-        current.ids.push(...ids);
-        continue;
-      }
-      if (current.ids.length > 0) {
-        flushCurrent();
-        current = { text: fullSection, ids: [...ids] };
-        continue;
-      }
-    }
-
-    let partHeader = block.header;
-    if (current.text && current.ids.length === 0) {
-      partHeader = `${current.text}\n\n${block.header}`;
-      current = { text: '', ids: [] };
-    } else if (current.text) {
-      flushCurrent();
-    }
-
-    let partText = partHeader;
-    let partIds = [];
+    let headerAdded = false;
 
     for (const item of block.items) {
-      const candidate = `${partText}\n${item.text}`;
-      if (candidate.length > TELEGRAM_LIMIT && partIds.length > 0) {
-        chunks.push({ text: partText.trim(), ids: partIds });
-        partText = `${block.header} <i>(cont.)</i>\n${item.text}`;
-        partIds = [item.id];
+      const prefix = !headerAdded
+        ? currentText
+          ? `${currentText}\n\n${block.header}\n`
+          : `${block.header}\n`
+        : `${currentText}\n`;
+
+      const candidate = `${prefix}${item.text}`;
+
+      if (visibleLength(candidate) <= TELEGRAM_VISIBLE_LIMIT) {
+        currentText = candidate;
+        currentIds.push(item.id);
+        headerAdded = true;
+      } else if (currentIds.length > 0) {
+        flush();
+        const nextHeader = headerAdded ? `${block.header} <i>(cont.)</i>` : block.header;
+        currentText = `${nextHeader}\n${item.text}`;
+        currentIds = [item.id];
+        headerAdded = true;
       } else {
-        partText = candidate;
-        partIds.push(item.id);
+        currentText = candidate;
+        currentIds.push(item.id);
+        headerAdded = true;
       }
     }
-
-    current = { text: partText, ids: partIds };
   }
 
-  flushCurrent();
+  flush();
   return chunks;
 }
 
@@ -245,10 +259,11 @@ async function checkGiveaways() {
     throw new Error('Respuesta inesperada de GamerPower API.');
   }
 
-  const buckets = {};
+  const gameGroups = {};
   for (const s of [...PC_STORES, { key: 'other' }]) {
-    buckets[s.key] = { games: [], addons: [] };
+    gameGroups[s.key] = [];
   }
+  const addonItems = [];
 
   let newGamesCount = 0;
   let newAddonsCount = 0;
@@ -269,17 +284,19 @@ async function checkGiveaways() {
     }
 
     const isFullGame = itemType.includes('game');
-    const { storeKey, extraPlatforms } = detectStoreAndExtras(item.platforms);
-    const lineObj = {
-      id: item.id,
-      text: formatItemLine(item, isFullGame, extraPlatforms),
-    };
+    const { storeKey, shortLabel, extraPlatforms } = detectStore(item.platforms);
 
     if (isFullGame) {
-      buckets[storeKey].games.push(lineObj);
+      gameGroups[storeKey].push({
+        id: item.id,
+        text: formatGameLine(item, storeKey, extraPlatforms),
+      });
       newGamesCount++;
     } else {
-      buckets[storeKey].addons.push(lineObj);
+      addonItems.push({
+        id: item.id,
+        text: formatAddonLine(item, shortLabel),
+      });
       newAddonsCount++;
     }
   }
@@ -311,13 +328,21 @@ async function checkGiveaways() {
     },
   ];
 
-  const allStores = [...PC_STORES, { key: 'other', label: '⚪ OTRAS TIENDAS / DRM-FREE' }];
+  // 1. Arriba: todos los juegos completos agrupados por tienda
+  const allStores = [...PC_STORES, { key: 'other', label: '⚪ OTRAS TIENDAS (DRM-Free / PC)' }];
   for (const store of allStores) {
-    const { games, addons } = buckets[store.key];
-    if (games.length === 0 && addons.length === 0) continue;
+    if (gameGroups[store.key].length === 0) continue;
     blocks.push({
       header: `<b>${store.label}</b>`,
-      items: [...games, ...addons],
+      items: gameGroups[store.key],
+    });
+  }
+
+  // 2. Abajo: bloque compacto con todos los DLCs y skins
+  if (addonItems.length > 0) {
+    blocks.push({
+      header: '<b>🎁 DLCs, SKINS Y ADD-ONS</b>',
+      items: addonItems,
     });
   }
 
@@ -334,7 +359,7 @@ async function checkGiveaways() {
     }
   }
 
-  console.log(`Enviadas ${totalNew} novedades (${newGamesCount} juegos, ${newAddonsCount} DLCs/skins).`);
+  console.log(`Enviadas ${totalNew} novedades (${newGamesCount} juegos, ${newAddonsCount} DLCs/skins) en ${chunks.length} mensaje(s).`);
   writeStepSummary(
     `### Radar de Juegos Gratis\n- **Juegos:** ${newGamesCount}\n- **DLCs / Skins:** ${newAddonsCount}\n- **Mensajes enviados:** ${chunks.length}`
   );
