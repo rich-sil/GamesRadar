@@ -21,7 +21,6 @@ async function checkGiveaways() {
   if (!response.ok) throw new Error(`Error API GamerPower: ${response.status}`);
   const giveaways = await response.json();
 
-  // Contenedores agrupados por plataforma
   const groups = {
     epic: [],
     steam: [],
@@ -39,30 +38,30 @@ async function checkGiveaways() {
 
     const platformsLower = item.platforms.toLowerCase();
     const icon = itemType.includes('game') ? '🎮' : '🎁';
-    const titleEscaped = escapeMarkdown(item.title);
-    const urlEscaped = escapeUrl(item.open_giveaway_url);
+    const titleSafe = escapeHtml(item.title);
+    const urlSafe = escapeHtml(item.open_giveaway_url);
 
     // Detalles adicionales (Valor o Expiración)
     const meta = [];
     if (item.worth && item.worth !== 'N/A') {
-      meta.push(`Valor: ${escapeMarkdown(item.worth)}`);
+      meta.push(`Valor: ${escapeHtml(item.worth)}`);
     }
     if (item.end_date && item.end_date !== 'N/A') {
       const shortDate = item.end_date.split(' ')[0];
-      meta.push(`Expira: ${escapeMarkdown(shortDate)}`);
+      meta.push(`Expira: ${escapeHtml(shortDate)}`);
     }
-    const metaText = meta.length > 0 ? ` _\\(${meta.join(' \\| ')}\\)}_` : '';
+    const metaText = meta.length > 0 ? ` <i>(${meta.join(' | ')})</i>` : '';
 
     // Clasificar por tienda
     if (platformsLower.includes('epic')) {
-      groups.epic.push(`• ${icon} [${titleEscaped}](${urlEscaped})${metaText}`);
+      groups.epic.push(`• ${icon} <a href="${urlSafe}">${titleSafe}</a>${metaText}`);
     } else if (platformsLower.includes('steam')) {
-      groups.steam.push(`• ${icon} [${titleEscaped}](${urlEscaped})${metaText}`);
+      groups.steam.push(`• ${icon} <a href="${urlSafe}">${titleSafe}</a>${metaText}`);
     } else if (platformsLower.includes('gog')) {
-      groups.gog.push(`• ${icon} [${titleEscaped}](${urlEscaped})${metaText}`);
+      groups.gog.push(`• ${icon} <a href="${urlSafe}">${titleSafe}</a>${metaText}`);
     } else {
-      const cleanPlat = escapeMarkdown(item.platforms.replace(/PC,?\s*/i, '') || 'DRM-Free');
-      groups.other.push(`• ${icon} [${titleEscaped}](${urlEscaped}) _\\(${cleanPlat}\\)_${metaText}`);
+      const cleanPlat = escapeHtml(item.platforms.replace(/PC,?\s*/i, '') || 'DRM-Free');
+      groups.other.push(`• ${icon} <a href="${urlSafe}">${titleSafe}</a> <i>(${cleanPlat})</i>${metaText}`);
     }
 
     seenIds.push(item.id);
@@ -74,26 +73,25 @@ async function checkGiveaways() {
     return;
   }
 
-  // Construir el mensaje consolidado
-  const fechaHoy = escapeMarkdown(
+  const fechaHoy = escapeHtml(
     new Date().toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' })
   );
 
   const sections = [
-    `🎯 *RADAR DE JUEGOS Y ADD\\-ONS GRATIS*\n📅 _${fechaHoy}_`
+    `🎯 <b>RADAR DE JUEGOS Y ADD-ONS GRATIS</b>\n📅 <i>${fechaHoy}</i>`
   ];
 
   if (groups.epic.length > 0) {
-    sections.push(`*🟣 EPIC GAMES STORE*\n${groups.epic.join('\n')}`);
+    sections.push(`<b>🟣 EPIC GAMES STORE</b>\n${groups.epic.join('\n')}`);
   }
   if (groups.steam.length > 0) {
-    sections.push(`*🔵 STEAM*\n${groups.steam.join('\n')}`);
+    sections.push(`<b>🔵 STEAM</b>\n${groups.steam.join('\n')}`);
   }
   if (groups.gog.length > 0) {
-    sections.push(`*🟠 GOG*\n${groups.gog.join('\n')}`);
+    sections.push(`<b>🟠 GOG</b>\n${groups.gog.join('\n')}`);
   }
   if (groups.other.length > 0) {
-    sections.push(`*⚪ OTRAS PLATAFORMAS \\(DRM\\-Free / PC\\)*\n${groups.other.join('\n')}`);
+    sections.push(`<b>⚪ OTRAS PLATAFORMAS (DRM-Free / PC)</b>\n${groups.other.join('\n')}`);
   }
 
   await sendConsolidatedTelegram(sections);
@@ -107,7 +105,6 @@ async function sendConsolidatedTelegram(sections) {
   const chunks = [];
   let currentChunk = '';
 
-  // Dividir automáticamente solo si supera el límite de 4000 caracteres de Telegram
   for (const section of sections) {
     if ((currentChunk + '\n\n' + section).length > 4000) {
       chunks.push(currentChunk);
@@ -125,7 +122,7 @@ async function sendConsolidatedTelegram(sections) {
       body: JSON.stringify({
         chat_id: TELEGRAM_CHAT_ID,
         text: text,
-        parse_mode: 'MarkdownV2',
+        parse_mode: 'HTML',
         disable_web_page_preview: true
       })
     });
@@ -136,12 +133,12 @@ async function sendConsolidatedTelegram(sections) {
   }
 }
 
-function escapeMarkdown(text) {
-  return String(text).replace(/[_*[\]()~`>#+\-=|{}.!]/g, '\\$&');
-}
-
-function escapeUrl(url) {
-  return String(url).replace(/[)\\]/g, '\\$&');
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 checkGiveaways().catch(err => {
