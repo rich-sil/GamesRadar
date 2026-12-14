@@ -3,7 +3,7 @@ name: Games Radar
 on:
   schedule:
     # En minuto :17 para evitar la saturación de GitHub Actions a las :00 en punto
-    - cron: '17 */6 * * *'
+    - cron: '17 19 * * *'   # 20:17 (hora actual UTC+1)
   workflow_dispatch:
 
 permissions:
