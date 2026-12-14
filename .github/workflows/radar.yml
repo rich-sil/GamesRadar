@@ -2,15 +2,21 @@ name: Games Radar
 
 on:
   schedule:
-    - cron: '0 */6 * * *'
+    # En minuto :17 para evitar la saturación de GitHub Actions a las :00 en punto
+    - cron: '17 */6 * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: games-radar
+  cancel-in-progress: false
+
 jobs:
   revisar-ofertas:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - name: Descargar repositorio
@@ -25,11 +31,19 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BOT_TIMEZONE: 'Europe/Madrid' # Cambia si estás en otra zona horaria (ej. America/Mexico_City)
         run: node notifier.js
 
       - name: Guardar historial actualizado
+        if: ${{ !cancelled() }}
         run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add historyGames.json
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Actualizar historial de juegos" && git push)
+          if [ -n "$(git status --porcelain historyGames.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add historyGames.json
+            git commit -m "Actualizar historial de juegos [skip ci]"
+            git pull --rebase
+            git push
+          else
+            echo "Sin cambios en historyGames.json"
+          fi
