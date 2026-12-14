@@ -139,7 +139,7 @@ function formatGameLine(item, storeKey, extraPlatforms) {
   }
 
   const metaText = meta.length > 0 ? ` <i>(${meta.join(' | ')})</i>` : '';
-  return `• 🎮 <a href="${urlSafe}">${titleSafe}</a>${metaText}`;
+  return `• <a href="${urlSafe}">${titleSafe}</a>${metaText}`;
 }
 
 function formatDlcLine(item, shortLabel) {
