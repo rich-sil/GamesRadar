@@ -18,10 +18,18 @@ const TELEGRAM_VISIBLE_LIMIT = 4000;
 const TIMEZONE = process.env.BOT_TIMEZONE || 'Europe/Madrid';
 const SILENT_WHEN_NO_GAMES = true;
 
-// En GamerPower, los DLCs y skins suelen llegar con type "DLC" o "Loot"
-const ALLOWED_TYPES = ['game', 'dlc', 'loot'];
+// Solo juegos completos y DLCs (dejamos fuera "loot", "beta" y "early access")
+const ALLOWED_TYPES = ['game', 'dlc'];
 
-// Opcional: palabras clave en minúsculas para ignorar skins/DLCs que no te interesen
+// true = solo DLCs con precio comercial listado (filtra la mayoría de promos/skins F2P con worth "N/A")
+// Cámbialo a false si quieres incluir también DLCs sin precio en GamerPower
+const ONLY_DLCS_WITH_WORTH = true;
+
+// Patrones para descartar skins, cosméticos y monedas virtuales cuando el ítem es un DLC
+const SKIN_REGEX =
+  /\b(skins?|outfits?|cosmetics?|costumes?|camos?|emotes?|avatars?|sprays?|charms?|gliders?|pickaxes?|mounts?|currency|coins?|gems?|tokens?|xp boost|starter pack|twitch drops?|discord quest|in-game (?:items?|loot|pack|bundle|rewards?))\b/i;
+
+// Opcional: títulos completos o franquicias a ignorar siempre (en minúsculas)
 const IGNORED_KEYWORDS = []; // ej: ['world of tanks', 'roblox']
 
 const PC_STORES = [
@@ -77,6 +85,14 @@ function saveHistory(seenSet) {
   fs.renameSync(tmpFile, HISTORY_FILE);
 }
 
+function isSkinOrCosmeticDlc(item) {
+  if (ONLY_DLCS_WITH_WORTH && (!item.worth || item.worth === 'N/A')) {
+    return true;
+  }
+  const title = String(item.title || '');
+  return SKIN_REGEX.test(title);
+}
+
 function detectStore(platformsRaw) {
   const parts = String(platformsRaw || '')
     .split(',')
@@ -123,10 +139,10 @@ function formatGameLine(item, storeKey, extraPlatforms) {
   }
 
   const metaText = meta.length > 0 ? ` <i>(${meta.join(' | ')})</i>` : '';
-  return `•<a href="${urlSafe}">${titleSafe}</a>${metaText}`;
+  return `• 🎮 <a href="${urlSafe}">${titleSafe}</a>${metaText}`;
 }
 
-function formatAddonLine(item, shortLabel) {
+function formatDlcLine(item, shortLabel) {
   const titleSafe = escapeHtml(item.title);
   const urlSafe = escapeHtml(item.open_giveaway_url);
 
@@ -263,11 +279,10 @@ async function checkGiveaways() {
   for (const s of [...PC_STORES, { key: 'other' }]) {
     gameGroups[s.key] = [];
   }
-  const addonItems = [];
+  const dlcItems = [];
 
   let newGamesCount = 0;
-  let newAddonsCount = 0;
-  let ignoredChanged = false;
+  let newDlcsCount = 0;
 
   for (const item of giveaways) {
     if (!item?.id || seenIds.has(item.id)) continue;
@@ -277,13 +292,11 @@ async function checkGiveaways() {
     if (!ALLOWED_TYPES.some(t => itemType.includes(t))) continue;
 
     const titleLower = (item.title || '').toLowerCase();
-    if (IGNORED_KEYWORDS.some(kw => titleLower.includes(kw))) {
-      seenIds.add(item.id);
-      ignoredChanged = true;
-      continue;
-    }
+    if (IGNORED_KEYWORDS.some(kw => titleLower.includes(kw))) continue;
 
     const isFullGame = itemType.includes('game');
+    if (!isFullGame && isSkinOrCosmeticDlc(item)) continue;
+
     const { storeKey, shortLabel, extraPlatforms } = detectStore(item.platforms);
 
     if (isFullGame) {
@@ -293,19 +306,15 @@ async function checkGiveaways() {
       });
       newGamesCount++;
     } else {
-      addonItems.push({
+      dlcItems.push({
         id: item.id,
-        text: formatAddonLine(item, shortLabel),
+        text: formatDlcLine(item, shortLabel),
       });
-      newAddonsCount++;
+      newDlcsCount++;
     }
   }
 
-  if (ignoredChanged) {
-    saveHistory(seenIds);
-  }
-
-  const totalNew = newGamesCount + newAddonsCount;
+  const totalNew = newGamesCount + newDlcsCount;
   if (totalNew === 0) {
     console.log('Sin novedades.');
     writeStepSummary('### Radar de Juegos Gratis\nSin novedades en esta ejecución.');
@@ -323,12 +332,12 @@ async function checkGiveaways() {
 
   const blocks = [
     {
-      header: `🎯 <b>RADAR DE JUEGOS Y ADD-ONS GRATIS (PC)</b>\n📅 <i>${fechaHoy}</i> — 🎮 ${newGamesCount} juegos | 🎁 ${newAddonsCount} DLCs/Skins`,
+      header: `🎯 <b>RADAR DE JUEGOS Y DLCs GRATIS (PC)</b>\n📅 <i>${fechaHoy}</i> — 🎮 ${newGamesCount} juegos | 🧩 ${newDlcsCount} DLCs`,
       items: [],
     },
   ];
 
-  // 1. Arriba: todos los juegos completos agrupados por tienda
+  // 1. Arriba: juegos completos agrupados por tienda
   const allStores = [...PC_STORES, { key: 'other', label: '⚪ OTRAS TIENDAS (DRM-Free / PC)' }];
   for (const store of allStores) {
     if (gameGroups[store.key].length === 0) continue;
@@ -338,11 +347,11 @@ async function checkGiveaways() {
     });
   }
 
-  // 2. Abajo: bloque compacto con todos los DLCs y skins
-  if (addonItems.length > 0) {
+  // 2. Abajo: bloque compacto con los DLCs y expansiones
+  if (dlcItems.length > 0) {
     blocks.push({
-      header: '<b>🎁 DLCs, SKINS Y ADD-ONS</b>',
-      items: addonItems,
+      header: '<b>🧩 DLCs Y EXPANSIONES</b>',
+      items: dlcItems,
     });
   }
 
@@ -359,9 +368,9 @@ async function checkGiveaways() {
     }
   }
 
-  console.log(`Enviadas ${totalNew} novedades (${newGamesCount} juegos, ${newAddonsCount} DLCs/skins) en ${chunks.length} mensaje(s).`);
+  console.log(`Enviadas ${totalNew} novedades (${newGamesCount} juegos, ${newDlcsCount} DLCs) en ${chunks.length} mensaje(s).`);
   writeStepSummary(
-    `### Radar de Juegos Gratis\n- **Juegos:** ${newGamesCount}\n- **DLCs / Skins:** ${newAddonsCount}\n- **Mensajes enviados:** ${chunks.length}`
+    `### Radar de Juegos Gratis\n- **Juegos:** ${newGamesCount}\n- **DLCs:** ${newDlcsCount}\n- **Mensajes enviados:** ${chunks.length}`
   );
 }
 
